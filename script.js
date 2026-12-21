@@ -22,26 +22,31 @@
   // Challenge checklist + running score. Ticks are persisted per device;
   // localStorage may be blocked (private mode, cleared storage), so every
   // access is guarded and the checklist works fine without it.
-  const boxes = document.querySelectorAll('ul.mission input[type="checkbox"]');
-  if (!boxes.length) return;
+  // Bonus missions (ul.mission.bonus) keep their own tally and storage key, so
+  // the main score and its 100% celebration cover the hardware sections only.
+  const boxes = document.querySelectorAll('ul.mission:not(.bonus) input[type="checkbox"]');
+  const bonusBoxes = document.querySelectorAll('ul.mission.bonus input[type="checkbox"]');
+  if (!boxes.length && !bonusBoxes.length) return;
 
   const KEY = 'wr841n-workshop-tasks-v1';
-  const read = () => {
-    try { return JSON.parse(localStorage.getItem(KEY) || '[]'); }
+  const BONUS_KEY = 'wr841n-workshop-bonus-v1';
+  const read = (key = KEY) => {
+    try { return JSON.parse(localStorage.getItem(key) || '[]'); }
     catch (e) { return []; }
   };
-  const write = (arr) => {
-    try { localStorage.setItem(KEY, JSON.stringify(arr)); } catch (e) {}
+  const write = (arr, key = KEY) => {
+    try { localStorage.setItem(key, JSON.stringify(arr)); } catch (e) {}
   };
   const clear = () => {
-    try { localStorage.removeItem(KEY); } catch (e) {}
+    try { localStorage.removeItem(KEY); localStorage.removeItem(BONUS_KEY); } catch (e) {}
   };
 
   // Score panel elements (optional; the checklist runs without them).
   const el = (id) => document.getElementById(id);
   const totalEl = el('scoreTotal'), maxEl = el('scoreMax'), fillEl = el('scoreFill'),
         countEl = el('scoreCount'), ofEl = el('scoreOf'), rankEl = el('scoreRank'),
-        resetEl = el('scoreReset'), celebEl = el('celebration'), confettiEl = el('confetti');
+        resetEl = el('scoreReset'), celebEl = el('celebration'), confettiEl = el('confetti'),
+        bonusTotalEl = el('bonusTotal'), bonusMaxEl = el('bonusMax');
 
   const prefersReduced = window.matchMedia &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -72,15 +77,21 @@
   }
 
   // Read each task's points from its .pts label; max scales with the tasks present.
-  let max = 0;
-  boxes.forEach((cb, i) => {
-    cb.dataset.idx = i;
-    const pts = cb.parentElement.querySelector('.pts');
-    const n = pts ? (parseInt(pts.textContent.replace(/[^0-9]/g, ''), 10) || 0) : 0;
-    cb.dataset.pts = n;
-    max += n;
-  });
+  const tally = (list) => {
+    let sum = 0;
+    list.forEach((cb, i) => {
+      cb.dataset.idx = i;
+      const pts = cb.parentElement.querySelector('.pts');
+      const n = pts ? (parseInt(pts.textContent.replace(/[^0-9]/g, ''), 10) || 0) : 0;
+      cb.dataset.pts = n;
+      sum += n;
+    });
+    return sum;
+  };
+  const max = tally(boxes);
+  const bonusMax = tally(bonusBoxes);
   if (maxEl) maxEl.textContent = max;
+  if (bonusMaxEl) bonusMaxEl.textContent = bonusMax;
   if (ofEl) ofEl.textContent = boxes.length;
 
   // Ranks keyed on fraction of max, so they stay sane as challenges are added.
@@ -100,6 +111,8 @@
 
   const saved = new Set(read());
   boxes.forEach((cb, i) => { if (saved.has(i)) cb.checked = true; });
+  const bonusSaved = new Set(read(BONUS_KEY));
+  bonusBoxes.forEach((cb, i) => { if (bonusSaved.has(i)) cb.checked = true; });
 
   // Seed from the restored state so a page that loads already-complete shows the
   // banner but does not re-fire confetti; confetti only fires on a live transition.
@@ -127,13 +140,23 @@
     if (maxed && !wasMaxed) burstConfetti();
     wasMaxed = maxed;
     write(checked);
+
+    let bonusTotal = 0;
+    const bonusChecked = [];
+    bonusBoxes.forEach((cb, i) => {
+      if (cb.checked) { bonusTotal += +cb.dataset.pts; bonusChecked.push(i); }
+    });
+    if (bonusTotalEl) bonusTotalEl.textContent = bonusTotal;
+    write(bonusChecked, BONUS_KEY);
   }
 
   boxes.forEach((cb) => cb.addEventListener('change', update));
+  bonusBoxes.forEach((cb) => cb.addEventListener('change', update));
   if (resetEl) {
     resetEl.addEventListener('click', () => {
       if (window.confirm('Clear all ticked objectives?')) {
         boxes.forEach((cb) => { cb.checked = false; });
+        bonusBoxes.forEach((cb) => { cb.checked = false; });
         clear();
         update();
       }

@@ -17,8 +17,10 @@ Watching a vendor close a hole in real time teaches more than any single exploit
 - **Section 1 · Initial recon & OSINT.** FCC ID, chip identification, datasheets, network setup, stock firmware, and nmap.
 - **Section 2 · The debug port.** Find and solder the UART header, capture it with a logic analyzer and PulseView, open the serial console, drop to the U-Boot prompt, land a BusyBox shell, and exfil files over TFTP.
 - **Section 3 · SPI dump & firmware.** Clip the flash and dump it, map and decompress the image, and hunt for secrets.
+- **Section 4 · Bonus: VR-1000 firmware.** An emulated ARM64 router (QEMU) with five planted vulnerabilities: unpack it,
+  reverse engineer it in Ghidra, and prove every finding. Ships as `firmware-challenge.tar.gz`.
 
-18 challenges with a live scoreboard, a quick-reference cheat sheet, and troubleshooting tips.
+18 challenges plus 7 bonus challenges, with a live scoreboard, a quick-reference cheat sheet, and troubleshooting tips.
 
 ## The kit
 
