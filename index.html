@@ -57,6 +57,7 @@
       <li><a href="#section-1">Section 1 · Initial recon &amp; OSINT</a></li>
       <li><a href="#section-2">Section 2 · The debug port</a></li>
       <li><a href="#section-3">Section 3 · SPI dump &amp; firmware</a></li>
+      <li><a href="#section-4">Section 4 · Bonus: VR-1000 firmware</a></li>
       <li><a href="#recap">Recap</a></li>
       <li><a href="#quick-reference">Quick reference</a></li>
       <li><a href="#troubleshooting">Troubleshooting</a></li>
@@ -191,11 +192,12 @@
 
   <!-- WHAT'S NEXT -->
   <h2 id="whats-next">What's next</h2>
-  <p>The workshop runs in three sections, roughly top to bottom, since each one builds on the last:</p>
+  <p>The workshop runs in three sections, roughly top to bottom, since each one builds on the last. A bonus fourth picks up where the boards leave off:</p>
   <dl class="pinout">
     <dt>1</dt><dd><b>Initial recon &amp; OSINT</b> &nbsp;· FCC ID, chip identification, datasheets, stock firmware, and a first look at what's listening on the network.</dd>
     <dt>2</dt><dd><b>UART shell &amp; live enumeration</b> &nbsp;· wire up the serial console, defeat the write protection, and land an interactive root shell.</dd>
     <dt>3</dt><dd><b>SPI &amp; firmware extraction</b> &nbsp;· clip the flash, dump it byte for byte, and take the image apart with binwalk.</dd>
+    <dt>4</dt><dd><b>Bonus: VR-1000 firmware</b> &nbsp;· an emulated router with five planted bugs. Unpack it, reverse it in Ghidra, and prove every finding.</dd>
   </dl>
   <div class="note">
     <div class="label">// Ready?</div>
@@ -214,6 +216,10 @@
     <div class="meta-row">
       <span><span id="scoreCount">0</span> / <span id="scoreOf">0</span> objectives</span>
       <span class="rank" id="scoreRank">SCREWDRIVER ROOKIE</span>
+    </div>
+    <div class="meta-row">
+      <span>Bonus · VR-1000 firmware</span>
+      <span><span id="bonusTotal">0</span> / <span id="bonusMax">0</span> pts</span>
     </div>
     <button class="reset" id="scoreReset" type="button">Reset all</button>
 
@@ -560,6 +566,276 @@ PY</pre>
     <li><label><input type="checkbox"><span class="task">Find the anti-rollback version-check string that blocks downgrades <span class="pts">+15</span></span></label></li>
   </ul>
 
+  <!-- ============ SECTION 4 (BONUS) ============ -->
+  <h2 id="section-4">Section 4 // Bonus: VR-1000 firmware</h2>
+  <p>You've pulled firmware off real silicon. Now go hunting for bugs inside it. The <b>VR-1000</b> is a home router from the fictional vendor <i>VulnLab</i>. It doesn't exist as hardware: you get its firmware and a script that boots it in <b>QEMU</b> on your own laptop. Hidden in that image are <b>five security vulnerabilities</b>, planted on purpose, each a different mistake that real embedded devices make all the time. Find all five, prove them on the emulated device, and write them up the way you would in a real assessment.</p>
+  <p>You get <b>no source code</b>. Everything you need is in the firmware, just like a real job: unpack the image, work out what runs on it, and reverse engineer the interesting parts. This section shows you <i>how</i> to look, not <i>what</i> you'll find. It's a bonus, so its points don't count toward the main score above.</p>
+
+  <div class="cta">
+    <a class="btn-primary" href="firmware-challenge.tar.gz" download>↓ Download the firmware bundle</a>
+    <span class="cta-note">// firmware-challenge.tar.gz · ~9 MB</span>
+  </div>
+
+  <table class="ref">
+    <thead>
+      <tr><th>File</th><th>What it is</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><b>Image</b></td><td>The Linux kernel of the device (ARM64)</td></tr>
+      <tr><td><b>rootfs.cpio</b></td><td>The root filesystem: every program, script, and config file on the device</td></tr>
+      <tr><td><b>run-qemu.sh</b> / <b>stop-qemu.sh</b></td><td>Start and stop the emulated device</td></tr>
+      <tr><td><b>README.txt</b></td><td>Setup instructions and network ports</td></tr>
+      <tr><td><b>SHA256SUMS</b></td><td>Checksums of the files above</td></tr>
+    </tbody>
+  </table>
+
+  <div class="note danger">
+    <div class="label">⚠ Rules of the game</div>
+    This firmware is <b>intentionally vulnerable</b>. Only attack the emulated device started by <code class="inline">run-qemu.sh</code>: it runs in an isolated QEMU sandbox that can't reach your network, and its services are only reachable from your own machine on <b>127.0.0.1</b>. Don't change the network settings in <code class="inline">run-qemu.sh</code>, and never run this image on real hardware. You can't break anything permanently: the device lives in RAM, so a restart always gives you a clean box.
+  </div>
+
+  <div class="note">
+    <div class="label">// Host OS</div>
+    The launcher needs a <b>Linux or macOS</b> host. On Windows, run the whole challenge inside <b>WSL2</b> and follow the Linux commands.
+  </div>
+
+  <h3>What counts as a finding</h3>
+  <p>For each vulnerability, you should be able to explain four things:</p>
+  <dl class="pinout">
+    <dt>Root cause</dt><dd>Which program, which function, and what exactly the code does wrong.</dd>
+    <dt>Impact</dt><dd>Who can reach it (anyone on the network, without logging in?) and what they gain.</dd>
+    <dt>Evidence</dt><dd>What you saw in the code (strings, functions, decompiled code) <b>and</b> on the running device (output, logs, a crash).</dd>
+    <dt>Fix</dt><dd>What the developer should have done instead.</dd>
+  </dl>
+
+  <h3>Tools</h3>
+  <p>Install these before you start. <b>Ghidra</b>, the NSA's free disassembler and decompiler, comes from <a href="https://ghidra-sre.org" target="_blank" rel="noopener">ghidra-sre.org</a> and needs a Java JDK 21 or newer.</p>
+  <pre><span class="c"># Debian / Ubuntu (other distros have equivalent packages)</span>
+<span class="k">sudo</span> apt install qemu-system-arm qemu-user binwalk cpio binutils file \
+                 gdb-multiarch netcat-openbsd openssh-client
+<span class="c"># macOS:   brew install qemu</span></pre>
+
+  <h3>Challenge 19 // Unpack &amp; verify</h3>
+  <p>Always verify what you received before you start analysing it. Then look at what's inside. On a real device you'd read the flash into one big <code class="inline">.bin</code> and let binwalk carve it up, like you did in Challenge 16. Here the vendor has already split it in two: <code class="inline">binwalk Image</code> finds no filesystem because <code class="inline">Image</code> is <i>only</i> the kernel. The filesystem is the separate <code class="inline">rootfs.cpio</code>, which QEMU loads next to it.</p>
+  <pre><span class="k">tar</span> -xzf firmware-challenge.tar.gz
+<span class="k">cd</span> firmware-challenge
+<span class="k">sha256sum</span> -c SHA256SUMS   <span class="c"># all OK (macOS: shasum -a 256 -c SHA256SUMS)</span>
+<span class="k">file</span> Image rootfs.cpio
+<span class="k">binwalk</span> Image
+<span class="k">binwalk</span> rootfs.cpio
+<span class="c"># extract the root filesystem (a warning about dev/console is normal)</span>
+<span class="k">mkdir</span> fs &amp;&amp; <span class="k">cd</span> fs
+<span class="k">cpio</span> -idm --no-absolute-filenames &lt; <span class="p">../rootfs.cpio</span>
+<span class="k">cd</span> .. &amp;&amp; <span class="k">ls</span> fs</pre>
+  <ul class="mission bonus">
+    <li><label><input type="checkbox"><span class="task">Verify the bundle against <code class="inline">SHA256SUMS</code> <span class="pts">+10</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Explain why <code class="inline">binwalk Image</code> finds no filesystem <span class="pts">+10</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Extract the root filesystem into <code class="inline">fs/</code> <span class="pts">+10</span></span></label></li>
+  </ul>
+
+  <h3>Challenge 20 // Get your bearings</h3>
+  <p>Before you hunt for bugs, find out what kind of system this is, and start a notes file. Most programs on the box are <b>BusyBox</b> and rarely interesting. The interesting part is what the vendor added, and which of it actually <b>runs at boot</b>, because that's what an attacker can reach. BusyBox <code class="inline">init</code> reads <code class="inline">/etc/inittab</code>, which runs the scripts in <code class="inline">/etc/init.d/</code> in order.</p>
+  <pre><span class="k">cat</span> fs/etc/os-release 2&gt;/dev/null; <span class="k">cat</span> fs/etc/router/release
+<span class="k">file</span> fs/bin/busybox
+<span class="k">ls</span> -l fs/lib/ld-linux* fs/lib64/ 2&gt;/dev/null
+<span class="k">cat</span> fs/etc/passwd
+<span class="k">ls</span> -la fs/etc/router fs/opt fs/var/lib
+<span class="c"># what starts at boot?</span>
+<span class="k">cat</span> fs/etc/inittab
+<span class="k">cat</span> fs/etc/init.d/S*
+<span class="c"># everything that is not BusyBox</span>
+<span class="k">find</span> fs -type f -exec file {} \; | <span class="k">grep</span> ELF | <span class="k">grep</span> -v busybox</pre>
+  <p>For each start script, note which program it starts and with which arguments, whether it runs as <b>root</b>, and whether it starts unconditionally or only when some condition is true. If there's a condition: who or what could make it true? Compare the scripts with the ELF list and you'll end up with a short list of <b>vendor programs</b>: at least one network service and at least one command-line utility. They're "not stripped", so the vendor left the function names in. That will help a lot in Ghidra.</p>
+  <ul class="mission bonus">
+    <li><label><input type="checkbox"><span class="task">Note the CPU architecture (32 or 64-bit?) and the C library (glibc, musl, uClibc) <span class="pts">+10</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">List the user accounts and check <code class="inline">fs/etc/shadow</code> for a password hash <span class="pts">+10</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Map every start script: what it starts, as which user, and under which condition <span class="pts">+15</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Build your shortlist of vendor programs: the network service(s) and utilities <span class="pts">+15</span></span></label></li>
+  </ul>
+
+  <h3>Challenge 21 // First look: strings &amp; grep</h3>
+  <p><code class="inline">strings</code> prints every readable text fragment in a binary. It's quick, crude, and surprisingly effective. Read through the full output of each vendor program once, then search more deliberately. None of these searches finds a bug on its own, but each one tells you something about the program.</p>
+  <pre><span class="k">strings</span> -n 6 fs/usr/bin/<span class="p">&lt;program&gt;</span> | <span class="k">less</span>
+
+B=fs/usr/bin/<span class="p">&lt;program&gt;</span>
+<span class="k">strings</span> $B | <span class="k">grep</span> -E <span class="p">'^[A-Z_]{3,}( |$)'</span>           <span class="c"># words that look like protocol commands</span>
+<span class="k">strings</span> $B | <span class="k">grep</span> -iE <span class="p">'usage|help|error|invalid'</span>  <span class="c"># messages give away what the code checks</span>
+<span class="k">strings</span> $B | <span class="k">grep</span> -E <span class="p">'%s|%d'</span>                       <span class="c"># format strings: where does data get inserted?</span>
+<span class="k">strings</span> $B | <span class="k">grep</span> -E <span class="p">'^/'</span>                          <span class="c"># hard-coded file paths and programs</span>
+<span class="k">strings</span> $B | <span class="k">grep</span> -iE <span class="p">'key|pass|secret|token|ssh|BEGIN'</span>
+<span class="k">readelf</span> -d $B | <span class="k">grep</span> NEEDED                        <span class="c"># which libraries does it use?</span>
+<span class="k">readelf</span> -Ws --dyn-syms $B | <span class="k">grep</span> UND               <span class="c"># which library functions does it call?</span>
+
+<span class="c"># and the config files</span>
+<span class="k">grep</span> -rniE <span class="p">'password|secret|key|debug|todo'</span> fs/etc fs/opt 2&gt;/dev/null</pre>
+  <p>Record everything that looks interesting, because you'll come back to it in Ghidra. Two questions worth asking: which <b>dangerous library functions</b> does each program use (look up <code class="inline">system</code>, <code class="inline">popen</code>, <code class="inline">strcpy</code>, <code class="inline">sprintf</code>, <code class="inline">gets</code>, <code class="inline">memcpy</code> if you don't know them yet)? And does a program that claims to do security checks link against any <b>cryptography library</b> at all?</p>
+  <ul class="mission bonus">
+    <li><label><input type="checkbox"><span class="task">Run <code class="inline">strings</code> over every vendor program and record what stands out <span class="pts">+10</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">List which dangerous library functions each program imports <span class="pts">+15</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Grep the config files for secrets, debug flags, and leftovers <span class="pts">+10</span></span></label></li>
+  </ul>
+
+  <h3>Challenge 22 // Boot the device &amp; poke the service</h3>
+  <p>Start the emulated router. You'll see it boot on the serial console, and after 10 to 30 seconds the services are up. In a <b>second terminal</b>, connect to the management service and type <code class="inline">HELP</code>.</p>
+  <pre><span class="c"># terminal 1: boot the device (serial console in this terminal)</span>
+<span class="k">./run-qemu.sh</span>
+<span class="c"># terminal 2: the management service</span>
+<span class="k">nc</span> <span class="p">127.0.0.1 2323</span>
+
+<span class="c"># or run it in the background and tail the console</span>
+<span class="k">./run-qemu.sh</span> --daemon        <span class="c"># console output goes to .run/console.log</span>
+<span class="k">tail</span> -f .run/console.log
+<span class="k">./stop-qemu.sh</span>                 <span class="c"># when you're done</span></pre>
+  <p>Try every command with <b>normal</b> input first, the way the owner would, and note what each one does. Then hold it against your notes: which strings belong to which command? Do <i>all</i> the command-like words you found show up in <code class="inline">HELP</code>? Port <b>2222</b> forwards to SSH on the device: is anything listening, and why (or why not)? Once you know normal, start feeding it <b>unusual</b> input, one command at a time:</p>
+  <dl class="pinout">
+    <dt>Long</dt><dd>Very long arguments, hundreds of characters.</dd>
+    <dt>Shell</dt><dd>Characters that mean something to a shell: <code class="inline">| $( ) ` &gt; &lt;</code></dd>
+    <dt>Paths</dt><dd><code class="inline">../</code> sequences and absolute paths starting with <code class="inline">/</code>.</dd>
+    <dt>Empty</dt><dd>Empty arguments and missing arguments.</dd>
+  </dl>
+  <p>Watch the network reply <b>and</b> the serial console. When a program crashes, the kernel prints the details there. Note which inputs get rejected, with which error message, and which get through.</p>
+  <ul class="mission bonus">
+    <li><label><input type="checkbox"><span class="task">Boot the device and connect to the management service on <code class="inline">127.0.0.1:2323</code> <span class="pts">+10</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Run every <code class="inline">HELP</code> command with normal input and match your strings to commands <span class="pts">+15</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Work out why SSH on port 2222 does or doesn't answer <span class="pts">+15</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Throw unusual input at each command while watching the serial console <span class="pts">+20</span></span></label></li>
+  </ul>
+
+  <h3>Challenge 23 // Reverse engineer in Ghidra</h3>
+  <p>Black-box testing tells you <i>that</i> something behaves strangely. Ghidra tells you <i>why</i>.</p>
+  <dl class="pinout">
+    <dt>1</dt><dd>Start Ghidra (<code class="inline">./ghidraRun</code>) and create a project: <b>File → New Project → Non-Shared Project</b>.</dd>
+    <dt>2</dt><dd><b>File → Import File</b> and pick a vendor program from <code class="inline">fs/</code>. Ghidra detects ELF and AARCH64 little-endian by itself, so just click <b>OK</b>.</dd>
+    <dt>3</dt><dd>Double-click it to open the CodeBrowser, say <b>Yes</b> to analysis, and keep the defaults. Repeat for every vendor program.</dd>
+  </dl>
+  <table class="ref">
+    <thead>
+      <tr><th>Window</th><th>What it's for</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><b>Symbol Tree</b> (left)</td><td>Every function by name (the binary isn't stripped) and the imported library functions</td></tr>
+      <tr><td><b>Listing</b> (middle)</td><td>The disassembly, in ARM64 assembly</td></tr>
+      <tr><td><b>Decompiler</b> (right)</td><td>The same code as C-like pseudocode. You'll spend most of your time here</td></tr>
+      <tr><td><b>Defined Strings</b></td><td>Window → Defined Strings: search every string, double-click to jump to it</td></tr>
+    </tbody>
+  </table>
+  <p>Your most important tool is the <b>cross-reference</b>: right-click a string or function, then <b>References → Show References to</b> shows every place in the code that uses it. For the network service, start at <code class="inline">main</code>: find where it waits for connections (<code class="inline">accept</code>), follow the calls into the function that handles one client, find where it reads a line, and find how a command word is mapped to its handler. Is there a table? Are there other comparisons too? Compare it all with <code class="inline">HELP</code>. Then go through each handler and follow the data:</p>
+  <dl class="pinout">
+    <dt>Source</dt><dd>Where does attacker-controlled data enter: the argument, an uploaded file?</dd>
+    <dt>Checks</dt><dd>What does the code check before using it? An <b>allow-list</b> (only known-good input passes) or a <b>block-list</b> (known-bad input is rejected)? What does the check <i>not</i> cover?</dd>
+    <dt>Sink</dt><dd>Where does the data end up: a shell command, a stack buffer, a file path, a comparison that grants access?</dd>
+  </dl>
+  <p>Shortcut: open the <b>Imports</b> folder in the Symbol Tree, click a dangerous function from Challenge 21, and look at every caller. Make the output readable as you go: <b>L</b> renames a variable or function, <b>Ctrl+L</b> retypes it (a <code class="inline">char[64]</code> makes buffer sizes obvious), <b>F</b> edits a function signature, and <b>;</b> adds a comment.</p>
+  <div class="note">
+    <div class="label">// The decompiler is a reconstruction</div>
+    Conditions may appear inverted, and one source-level <code class="inline">if</code> may become several. When in doubt, check the Listing view.
+  </div>
+  <ul class="mission bonus">
+    <li><label><input type="checkbox"><span class="task">Import and auto-analyse every vendor program in Ghidra <span class="pts">+10</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Trace the service from <code class="inline">main</code> → <code class="inline">accept</code> → session handler → command dispatch <span class="pts">+20</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">For every handler, follow the input from source, through its checks, to its sink <span class="pts">+25</span></span></label></li>
+  </ul>
+
+  <h3>Challenge 24 // Run &amp; debug single programs</h3>
+  <p>Sometimes you want to run one program on its own, feed it input, and step through it. <code class="inline">qemu-user</code> runs ARM programs on an x86 laptop, using the extracted filesystem for its libraries. Add a debugger port and attach <code class="inline">gdb-multiarch</code>.</p>
+  <pre><span class="k">qemu-aarch64</span> -L fs fs/usr/sbin/<span class="p">&lt;utility&gt;</span>                    <span class="c"># show its usage message</span>
+<span class="k">qemu-aarch64</span> -L fs fs/usr/sbin/<span class="p">&lt;utility&gt;</span> <span class="p">&lt;file from fs/&gt;</span>
+
+<span class="c"># terminal 1: start it with a debugger port</span>
+<span class="k">qemu-aarch64</span> -g 1234 -L fs fs/usr/sbin/<span class="p">&lt;utility&gt;</span> <span class="p">&lt;arguments&gt;</span>
+<span class="c"># terminal 2: attach</span>
+<span class="k">gdb-multiarch</span> -q fs/usr/sbin/<span class="p">&lt;utility&gt;</span> -ex <span class="p">'set sysroot fs'</span> -ex <span class="p">'target remote :1234'</span>
+<span class="p">(gdb)</span> <span class="k">break</span> main
+<span class="p">(gdb)</span> <span class="k">continue</span></pre>
+  <p>On ARM64, function arguments sit in <code class="inline">x0</code> to <code class="inline">x7</code> and the return value in <code class="inline">x0</code>. <code class="inline">x/s $x0</code> prints the string the first argument points to; <code class="inline">bt</code>, <code class="inline">finish</code>, <code class="inline">ni</code> and <code class="inline">si</code> do the rest. <code class="inline">break &lt;function&gt;</code> works because the names were left in. One limitation: the network service forks a new process for each connection, and the <code class="inline">qemu-user</code> debugger can't follow it there. For the service, combine Ghidra with the emulated device.</p>
+  <div class="note warn">
+    <div class="label">⚠ qemu-user is not a sandbox</div>
+    The program talks directly to <b>your</b> operating system and sees <b>your</b> files and network. Use it for utilities that process files. Do <b>not</b> run the network service this way, and never send attack input to a program running like this. Attacks belong in the full emulated device from Challenge 22.
+  </div>
+  <ul class="mission bonus">
+    <li><label><input type="checkbox"><span class="task">Run a vendor utility under <code class="inline">qemu-aarch64</code> against a file from <code class="inline">fs/</code> <span class="pts">+10</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Attach <code class="inline">gdb-multiarch</code>, break on <code class="inline">main</code>, and inspect the arguments <span class="pts">+15</span></span></label></li>
+  </ul>
+
+  <h3>Challenge 25 // Prove it &amp; write it up</h3>
+  <p>Embedded bugs come in a handful of classic forms. Keep this list next to you while you read code. Not every item on it is in this firmware, and you'll need to work out which ones are.</p>
+  <table class="ref">
+    <thead>
+      <tr><th>Pattern</th><th>What to look for</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><b>Shell command built from input</b></td><td><code class="inline">system</code> / <code class="inline">popen</code> / <code class="inline">exec*</code> with a command string assembled from user data</td></tr>
+      <tr><td><b>Unsafe memory copy</b></td><td><code class="inline">strcpy</code>, <code class="inline">strcat</code>, <code class="inline">sprintf</code>, <code class="inline">gets</code>, <code class="inline">memcpy</code> into a fixed-size local buffer; compare the buffer size to the maximum input length</td></tr>
+      <tr><td><b>File path built from input</b></td><td><code class="inline">snprintf("%s/%s", dir, input)</code> followed by <code class="inline">fopen</code> / <code class="inline">open</code>, without proper validation</td></tr>
+      <tr><td><b>Format string</b></td><td><code class="inline">printf(user_input)</code> or <code class="inline">syslog(prio, user_input)</code> without a <code class="inline">"%s"</code></td></tr>
+      <tr><td><b>Hard-coded credentials or keys</b></td><td>Passwords, tokens, or key material inside binaries or config files</td></tr>
+      <tr><td><b>Hidden functionality</b></td><td>Code paths the documentation and help output don't mention</td></tr>
+      <tr><td><b>Trusting unverified data</b></td><td>Checks that sound like security (signature, authentication, integrity) but don't really verify anything</td></tr>
+      <tr><td><b>Integer problems</b></td><td>Sizes from input used in arithmetic or allocations without range checks</td></tr>
+      <tr><td><b>Too many privileges</b></td><td>Services running as root that don't need to</td></tr>
+    </tbody>
+  </table>
+  <p>A finding isn't done until you've demonstrated it on the <b>emulated device</b>, not on your laptop. For each one:</p>
+  <dl class="pinout">
+    <dt>1</dt><dd><b>Hypothesis</b> &nbsp;· "if I send X, then Y should happen, because the function does Z."</dd>
+    <dt>2</dt><dd><b>Test</b> &nbsp;· against the device on <code class="inline">127.0.0.1:2323</code> / <code class="inline">2222</code>.</dd>
+    <dt>3</dt><dd><b>Evidence</b> &nbsp;· the command you sent, the response, the console or log output, and a screenshot of the decompiled code.</dd>
+    <dt>4</dt><dd><b>Reproduce</b> &nbsp;· <code class="inline">./stop-qemu.sh</code>, <code class="inline">./run-qemu.sh</code>, and do it again on a clean device.</dd>
+  </dl>
+  <p>Then write it up under the four headings: <b>root cause, impact, evidence, fix</b>.</p>
+  <ul class="mission bonus">
+    <li><label><input type="checkbox"><span class="task">Finding 1 of 5: proven on the emulated device and written up <span class="pts">+25</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Finding 2 of 5: proven on the emulated device and written up <span class="pts">+25</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Finding 3 of 5: proven on the emulated device and written up <span class="pts">+25</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Finding 4 of 5: proven on the emulated device and written up <span class="pts">+25</span></span></label></li>
+    <li><label><input type="checkbox"><span class="task">Finding 5 of 5: proven on the emulated device and written up <span class="pts">+25</span></span></label></li>
+  </ul>
+
+  <h3>Hints</h3>
+  <p>Try for a while before you open these. Each one is only a nudge.</p>
+
+  <details>
+    <summary>Hint 1 · the command interface</summary>
+    <div class="content">
+      <p>Not everything the service understands is listed in its help output. Compare the strings you found with <b>HELP</b>, then look at how commands are looked up in Ghidra.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Hint 2 · input filtering</summary>
+    <div class="content">
+      <p>A check that blocks a few dangerous characters is not the same as a check that only allows safe ones. Make a list of everything that <b>is</b> still allowed.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Hint 3 · long input</summary>
+    <div class="content">
+      <p>Send every command an absurdly long argument and keep an eye on the serial console. When something goes wrong, compare the size of the buffer in Ghidra with how much the program is willing to read.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Hint 4 · file names</summary>
+    <div class="content">
+      <p>A "file name" can contain more than just a name. What does the program check, and what does it forget to check?</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Hint 5 · trust</summary>
+    <div class="content">
+      <p>Ask yourself how the device knows that something it receives really comes from the vendor. Then check whether the code actually verifies that, or only looks as if it does.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Hint 6 · secrets</summary>
+    <div class="content">
+      <p>Vendors sometimes leave things in their firmware that should never have shipped. <b>strings</b> is your friend, and so is reading start scripts carefully.</p>
+    </div>
+  </details>
+
   <!-- ============ RECAP ============ -->
   <h2 id="recap">Recap</h2>
   <p>Step back and look at what you just did. You took a sealed consumer router and walked it down every layer: you OSINT'd the model and read the board, talked to it over UART and caught it at the U-Boot prompt, dropped into a live BusyBox shell on the older revision, then clipped the flash, dumped it byte for byte, and pulled the firmware apart. That is the whole hardware-hacking loop, start to finish.</p>
@@ -573,6 +849,7 @@ PY</pre>
     <dt>Analyze</dt><dd>Carve, decompress, and grep the image for the crypto, the credentials, and the checks that hold it together.</dd>
   </dl>
   <p>The two board revisions were the real lesson. Same silicon, one firmware change: the v14.0 hands you a root shell, the v14.20 locks the console and blocks downgrades. That is security as a moving target, and watching a vendor close a hole in real time teaches more than any single exploit. The tools stay the same; only the difficulty moves.</p>
+  <p>The bonus VR-1000 challenge takes the last step: from a firmware image you hold to vulnerabilities you can prove. Unpack it, find what runs, follow the input from source to sink, and write up what you find. That's what a firmware assessment looks like after the soldering iron goes cold.</p>
   <div class="note">
     <div class="label">// Take it further</div>
     Every device around you is a version of this box. Pick a cheaper, weirder target next time, and remember the one rule that never bends: only ever hack hardware you own or are explicitly authorised to test.
@@ -609,6 +886,17 @@ PY</pre>
       <tr><td>Format</td><td>raw <b>LZMA_ALONE</b> (.lzma), properties byte <code class="inline">0x6E</code></td></tr>
       <tr><td>Main firmware</td><td><code class="inline">0x25080</code> (~4 MB, kernel + userland)</td></tr>
       <tr><td>Web UI block</td><td><code class="inline">0x164BE4</code></td></tr>
+    </tbody>
+  </table>
+
+  <h3>VR-1000 firmware challenge</h3>
+  <table class="ref">
+    <tbody>
+      <tr><td>Architecture</td><td><b>ARM64</b> (AArch64), emulated in QEMU</td></tr>
+      <tr><td>Management service</td><td><code class="inline">nc 127.0.0.1 2323</code>, then <code class="inline">HELP</code></td></tr>
+      <tr><td>SSH</td><td>host <code class="inline">127.0.0.1:2222</code> → guest port 22</td></tr>
+      <tr><td>Start / stop</td><td><code class="inline">./run-qemu.sh</code> (foreground, Ctrl-A then X to quit) · <code class="inline">./run-qemu.sh --daemon</code> + <code class="inline">./stop-qemu.sh</code></td></tr>
+      <tr><td>Console log</td><td><code class="inline">.run/console.log</code> (daemon mode)</td></tr>
     </tbody>
   </table>
 
@@ -666,6 +954,13 @@ PY</pre>
     <summary>flashrom can't find the chip / reads all 0xFF or 0x00</summary>
     <div class="content">
       <p>The clip isn't contacting every pin. Reseat it and check <b>pin 1 alignment</b> (the dot on the chip). <b>Power the board off</b> before dumping; a powered board fights the programmer. If flashrom sees the chip but the reads look wrong, suspect the CH341A's <b>5V data-line</b> flaw and use a 3.3V-safe programmer.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>VR-1000: the service doesn't answer, or a port is already in use</summary>
+    <div class="content">
+      <p>Give it time: the device needs <b>10 to 30 seconds</b> to boot before port 2323 answers. If <b>2323</b> or <b>2222</b> is already taken on your laptop, pick other host ports: <code class="inline">ROUTERD_HOST_PORT=12323 SSH_HOST_PORT=12222 ./run-qemu.sh</code>. Anything else weird? Stop it (<b>Ctrl-A</b> then <b>X</b>, or <code class="inline">./stop-qemu.sh</code>) and start again: the device lives in RAM, so every restart is a clean box. The launcher needs a Linux or macOS host; on Windows, use <b>WSL2</b>.</p>
     </div>
   </details>
 
